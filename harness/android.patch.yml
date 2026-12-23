@@ -1,0 +1,18 @@
+# What DSH needs to know about running inside this app. Applied after the user's own profile patch.
+# A row's config is replaced as a whole, so each row here repeats the keys upstream sets on it.
+
+# The page and its server are on the same phone, so losing mobile signal must not disconnect them.
+- id: connection
+  config:
+    trustedHosts: !!js ctx.webStartup.trustedHosts
+    recovery:
+      followBrowserNetwork: false
+
+# Android has no Documents folder for an app to ask for.
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js process.env.HOME
+
+- insert:
+    - id: android
+      name: ./android.mjs

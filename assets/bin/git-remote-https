@@ -1,0 +1,2 @@
+#!/system/bin/sh
+exec node "${0%/*}/git-remote-https.mjs" "$@"

@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.4",
+    "@img/sharp-wasm32": "0.35.5",
+    "npm": "11.21.3",
+    "pnpm": "11.28.5"
+  }
+}

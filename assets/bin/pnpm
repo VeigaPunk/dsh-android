@@ -1,0 +1,2 @@
+#!/system/bin/sh
+exec node "$APP_ROOT/node_modules/pnpm/bin/pnpm.mjs" "$@"

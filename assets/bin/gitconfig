@@ -1,0 +1,14 @@
+[init]
+	defaultBranch = main
+[user]
+	name = DSH
+	email = dsh@localhost
+[credential]
+	helper = store
+[safe]
+	directory = *
+[gc]
+	auto = 0
+[core]
+	# Android has no hard links.
+	createObject = rename

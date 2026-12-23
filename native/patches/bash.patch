@@ -1,0 +1,31 @@
+--- a/config-top.h
++++ b/config-top.h
+@@ -58,7 +58,7 @@
+ /* The default value of the PATH variable. */
+ #ifndef DEFAULT_PATH_VALUE
+ #define DEFAULT_PATH_VALUE \
+-  "/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin:."
++  "/system/bin"
+ #endif
+ 
+ /* If you want to unconditionally set a value for PATH in every restricted
+@@ -69,7 +69,7 @@
+    the Posix.2 confstr () function, or CS_PATH define are not present. */
+ #ifndef STANDARD_UTILS_PATH
+ #define STANDARD_UTILS_PATH \
+-  "/bin:/usr/bin:/sbin:/usr/sbin"
++  "/system/bin"
+ #endif
+ 
+ /* The default path for enable -f */
+--- a/lib/readline/complete.c
++++ b/lib/readline/complete.c
+@@ -2376,7 +2376,7 @@
+ char *
+ rl_username_completion_function (const char *text, int state)
+ {
+-#if defined (_WIN32) || defined (__OPENNT) || !defined (HAVE_GETPWENT)
++#if defined (_WIN32) || defined (__OPENNT) || !defined (HAVE_GETPWENT) || defined (__ANDROID__)
+   return (char *)NULL;
+ #else /* !_WIN32 && !__OPENNT) && HAVE_GETPWENT */
+   static char *username = (char *)NULL;

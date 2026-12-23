@@ -1,0 +1,5 @@
+<resources>
+    <color name="background">#151517</color>
+    <color name="text">#A0A0A0</color>
+    <bool name="light">false</bool>
+</resources>
