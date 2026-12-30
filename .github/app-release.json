@@ -1,0 +1,13 @@
+{
+  "tag": "v0.3.0-rc.4-1",
+  "title": "DSH 0.3.0-rc.4 for Android, build 1",
+  "notes": "DeepSeek Harness 0.3.0-rc.4 running entirely on the phone. 64-bit ARM, Android 9 or newer. Unofficial build, not made or endorsed by DeepSeek. It installs over the build before and keeps your data.\n\n## New in this build\n\n- **Stop** also ends the shells and servers the agent started, and lets the phone sleep right away. Before, they could go on running unseen.\n- Large downloads go straight to a file instead of filling the memory, and downloads that start together no longer mix up their names.\n- A failed download leaves no broken file behind. On Android 9, downloads go to the shared Downloads folder when you allow it.\n- After a restart the app keeps its usual address, so the settings of the interface stay.\n- A stalled Git connection ends with a clear message after two minutes.\n- The interface follows the text size of the phone, up to 130%.\n- A long error message can be scrolled.\n\nDownload the APK under Assets and open it. The agent runs commands without asking first, inside the app's own storage.\n\nThis build was compiled and checked, but not yet run on a physical phone.\n\nSHA-256:\n- `dsh-0.3.0-rc.4-arm64-v8a.apk`: `fed62d6ebc31d37287c18016c9dc9efac607d15e080decbd37ec7aeb3df558f4`\n",
+  "files": [
+    {
+      "name": "dsh-0.3.0-rc.4-arm64-v8a.apk",
+      "branch": "main",
+      "path": "dsh-0.3.0-rc.4-arm64-v8a.apk",
+      "sha256": "fed62d6ebc31d37287c18016c9dc9efac607d15e080decbd37ec7aeb3df558f4"
+    }
+  ]
+}
