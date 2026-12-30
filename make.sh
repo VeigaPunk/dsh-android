@@ -4,7 +4,7 @@
 # Usage: make.sh [arm64|x64]
 # Env: ANDROID_HOME, KEYSTORE, KEYSTORE_PASSWORD_FILE, optionally HOST_CC and HOST_CXX
 set -eu
-DSH=0.3.0-rc.4 NODE=24.24.0 BASH=5.3 GIT=2.98.0 RIPGREP=15.1.0 NDK=29.0.14206865 VERSION_CODE=30401
+DSH=0.3.0-rc.4 NODE=24.24.0 BASH=5.3 GIT=2.98.0 RIPGREP=15.1.0 NDK=29.0.14206865 VERSION_CODE=30402
 here=$(cd "$(dirname "$0")" && pwd)
 arch=${1:-arm64}
 case $arch in
