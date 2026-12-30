@@ -28,24 +28,96 @@ async function credential(action, fields = {}) {
   return Object.fromEntries(text.split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]))
 }
 
+const IDLE_TIMEOUT_MS = 120_000
+
 async function request(path, init = {}) {
-  const attempt = () =>
-    fetch(base + path, {
-      ...init,
-      headers: {
-        "User-Agent": "git/dsh-android",
-        ...init.headers,
-        ...(login && { Authorization: "Basic " + Buffer.from(`${login.username}:${login.password}`).toString("base64") }),
-      },
-    })
-  let response = await attempt()
-  if (response.status === 401 && !init.body) {
-    login = await credential("fill", login ? { username: login.username } : {})
-    response = await attempt()
-    await credential(response.status === 401 ? "reject" : "approve", login)
+  const controller = new AbortController()
+  let timer = null
+  const clearIdle = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
   }
-  if (!response.ok) die(`${base}: HTTP ${response.status} ${response.statusText}`)
-  return response
+  const resetIdle = () => {
+    clearIdle()
+    timer = setTimeout(() => {
+      timer = null
+      controller.abort()
+      die(`${base} timed out`)
+    }, IDLE_TIMEOUT_MS)
+  }
+  const attempt = async () => {
+    resetIdle()
+    try {
+      const response = await fetch(base + path, {
+        ...init,
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "git/dsh-android",
+          ...init.headers,
+          ...(login && { Authorization: "Basic " + Buffer.from(`${login.username}:${login.password}`).toString("base64") }),
+        },
+      })
+      resetIdle()
+      return response
+    } catch (error) {
+      clearIdle()
+      if (controller.signal.aborted) die(`${base} timed out`)
+      throw error
+    }
+  }
+  let response
+  try {
+    response = await attempt()
+    if (response.status === 401 && !init.body) {
+      clearIdle()
+      login = await credential("fill", login ? { username: login.username } : {})
+      response = await attempt()
+      clearIdle()
+      await credential(response.status === 401 ? "reject" : "approve", login)
+    }
+    if (!response.ok) die(`${base}: HTTP ${response.status} ${response.statusText}`)
+  } catch (error) {
+    clearIdle()
+    throw error
+  }
+
+  // Wrap the body so every consumer resets the idle timer on each chunk and clears it when done.
+  resetIdle()
+  const reader = response.body ? response.body.getReader() : null
+  let finished = false
+  const body = (async function* () {
+    try {
+      for (; reader; ) {
+        const { done, value } = await reader.read()
+        if (done) {
+          finished = true
+          break
+        }
+        resetIdle()
+        yield value
+      }
+    } catch (error) {
+      if (controller.signal.aborted) die(`${base} timed out`)
+      throw error
+    } finally {
+      clearIdle()
+      if (!finished && reader) await reader.cancel().catch(() => {})
+    }
+  })()
+  return {
+    ok: response.ok,
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+    body,
+    arrayBuffer: async () => {
+      const chunks = []
+      for await (const chunk of body) chunks.push(Buffer.from(chunk))
+      return Buffer.concat(chunks)
+    },
+  }
 }
 
 // A buffered reader over git's packet-line framing.

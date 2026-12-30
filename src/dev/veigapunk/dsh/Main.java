@@ -1,7 +1,9 @@
 package dev.veigapunk.dsh;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -9,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.RenderProcessGoneDetail;
@@ -19,15 +22,21 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /** The one screen: DSH's own web interface, served by the agent on this phone. */
 public final class Main extends Activity {
     private FrameLayout root;
+    private ScrollView scroll;
     private TextView status;
     private WebView web;
     private String loaded;
     private ValueCallback<Uri[]> picker;
+    private final List<Download> downloads = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -37,9 +46,16 @@ public final class Main extends Activity {
         status.setGravity(Gravity.CENTER);
         status.setTypeface(Typeface.MONOSPACE);
         status.setPadding(48, 48, 48, 48);
-        root.addView(status);
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(status, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll);
         setContentView(root);
         paint();
+        if (Build.VERSION.SDK_INT <= 28
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
         Agent.listener = this::render;
         startForegroundService(new Intent(this, Agent.class));
         render();
@@ -47,11 +63,18 @@ public final class Main extends Activity {
 
     private void render() {
         boolean ready = Agent.url != null;
-        status.setVisibility(ready ? View.GONE : View.VISIBLE);
+        scroll.setVisibility(ready ? View.GONE : View.VISIBLE);
         status.setText(Agent.error != null ? Agent.error + "\n\nTap to start again"
                 : Agent.unpacking ? "Setting up DSH…\nThis happens once." : "Starting DSH…");
         status.setOnClickListener(Agent.error == null ? null
                 : view -> startForegroundService(new Intent(this, Agent.class)));
+        if (Agent.error != null) {
+            TypedValue ripple = new TypedValue();
+            getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+            status.setBackgroundResource(ripple.resourceId);
+        } else {
+            status.setBackgroundResource(0);
+        }
         if (!ready) {
             close();
         } else if (web == null || !Agent.url.equals(loaded)) {
@@ -69,12 +92,15 @@ public final class Main extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setTextZoom(100);
+        settings.setTextZoom(textZoom());
         paint();
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new Windows());
-        web.setDownloadListener((url, agent, disposition, type, size) ->
-                new Download(this, web, url, disposition, type).start());
+        web.setDownloadListener((url, agent, disposition, type, size) -> {
+            Download download = new Download(this, web, url, disposition, type);
+            downloads.add(download);
+            download.start();
+        });
         root.addView(web, 0);
         web.loadUrl(loaded);
     }
@@ -90,9 +116,15 @@ public final class Main extends Activity {
         root.setBackgroundColor(background);
         status.setTextColor(getColor(R.color.text));
         if (web == null) return;
+        web.getSettings().setTextZoom(textZoom());
         web.setBackgroundColor(background);
         if (Build.VERSION.SDK_INT >= 29) web.getSettings().setForceDark(getResources().getBoolean(R.bool.light)
                 ? WebSettings.FORCE_DARK_OFF : WebSettings.FORCE_DARK_ON);
+    }
+
+    /** Follows the system's font size, capped so DSH's own layout still fits. */
+    private int textZoom() {
+        return Math.min(130, Math.round(getResources().getConfiguration().fontScale * 100));
     }
 
     @Override
@@ -102,6 +134,8 @@ public final class Main extends Activity {
     }
 
     private void close() {
+        for (Download download : downloads) download.stop();
+        downloads.clear();
         if (web == null) return;
         root.removeView(web);
         web.destroy();

@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.system.ErrnoException;
 import android.system.Os;
+import android.system.OsConstants;
 import android.util.Log;
 
 import java.io.BufferedInputStream;
@@ -21,12 +22,14 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +41,8 @@ public final class Agent extends Service {
     /** Printed by our DSH plugin, harness/android.mjs: how many agents are working. */
     private static final String BUSY = "@android busy ";
     private static final int PORT = 13080;
+    private static final Object HARNESS_LOCK = new Object();
+    private static int partialNumber;
 
     /** Set on the main thread. At most one of url and error is non-null; both are null while starting. */
     static String url, error;
@@ -46,11 +51,19 @@ public final class Agent extends Service {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Process process;
-    private boolean started, stopped;
+    private volatile InputStream archive;
+    private Thread launchThread;
+    private volatile PowerManager.WakeLock awake;
+    private volatile boolean stopped, cancelled;
+    private boolean started;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
         if (intent != null && STOP.equals(intent.getAction())) {
+            stopped = true;
+            cancelLaunch();
+            stopEverything();
+            releaseAwake();
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
@@ -63,21 +76,49 @@ public final class Agent extends Service {
 
     private void launch() {
         update(null, null);
-        new Thread(() -> {
+        Thread thread = new Thread(() -> {
+            Process running = null;
             try {
-                Process started = start();
+                running = start();
+                Process started = running;
                 main.post(() -> {
-                    if (stopped) started.destroy();
+                    if (stopped || cancelled) stopProcess(started);
                     else process = started;
                 });
+                if (stopped || cancelled) {
+                    stopProcess(started);
+                    return;
+                }
                 watch(started);
             } catch (Exception e) {
-                main.post(() -> fail(e.toString()));
+                if (running != null) stopProcess(running);
+                main.post(() -> {
+                    if (!stopped && !cancelled) fail(e.toString());
+                });
             }
-        }, "agent").start();
+        }, "agent");
+        launchThread = thread;
+        thread.start();
+    }
+
+    private void cancelLaunch() {
+        cancelled = true;
+        Thread thread = launchThread;
+        if (thread != null) thread.interrupt();
+        InputStream in = archive;
+        if (in != null) try {
+            in.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void checkCancelled() throws InterruptedIOException {
+        if (stopped || cancelled || Thread.currentThread().isInterrupted())
+            throw new InterruptedIOException("DSH start cancelled");
     }
 
     private Process start() throws Exception {
+        checkCancelled();
         File files = getFilesDir(), bin = new File(files, "bin"), home = new File(files, "home");
         File tmp = new File(getCacheDir(), "tmp");
         bin.mkdirs();
@@ -118,7 +159,13 @@ public final class Agent extends Service {
         env.put("GIT_EXEC_PATH", bin.getPath());
         env.put("GIT_TEMPLATE_DIR", "");
         env.put("GIT_CONFIG_SYSTEM", bin + "/gitconfig");
-        return builder.directory(home).redirectErrorStream(true).start();
+        checkCancelled();
+        Process running = builder.directory(home).redirectErrorStream(true).start();
+        if (stopped || cancelled) {
+            stopProcess(running);
+            throw new InterruptedIOException("DSH start cancelled");
+        }
+        return running;
     }
 
     /** DSH is thousands of files, which Node needs on disk. They are unpacked once after an install or update. */
@@ -126,28 +173,47 @@ public final class Agent extends Service {
         long installed = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
         File root = new File(files, "dsh-" + installed);
         if (root.exists()) return root;
-        main.post(() -> {
-            unpacking = true;
-            update(url, error);
-        });
-        for (File old : files.listFiles((dir, name) -> name.startsWith("dsh-"))) delete(old);
-        File partial = new File(files, "dsh-partial");
-        try (InputStream in = new BufferedInputStream(getAssets().open("dsh.tar"), 1 << 16)) {
-            untar(in, partial);
+        synchronized (HARNESS_LOCK) {
+            if (root.exists()) return root;
+            checkCancelled();
+            main.post(() -> {
+                unpacking = true;
+                update(url, error);
+            });
+            File partial = new File(files, "dsh-partial-" + (++partialNumber));
+            boolean done = false;
+            try {
+                for (File old : files.listFiles((dir, name) -> name.startsWith("dsh-"))) {
+                    if (!old.equals(partial)) delete(old);
+                }
+                try (InputStream in = new BufferedInputStream(getAssets().open("dsh.tar"), 1 << 16)) {
+                    archive = in;
+                    try {
+                        untar(in, partial);
+                    } finally {
+                        archive = null;
+                    }
+                }
+                checkCancelled();
+                if (!partial.renameTo(root)) throw new IOException("Could not finish unpacking DSH");
+                done = true;
+                return root;
+            } finally {
+                if (!done) delete(partial);
+                main.post(() -> {
+                    unpacking = false;
+                    update(url, error);
+                });
+            }
         }
-        if (!partial.renameTo(root)) throw new IOException("Could not finish unpacking DSH");
-        main.post(() -> {
-            unpacking = false;
-            update(url, error);
-        });
-        return root;
     }
 
     /** Reads the plain ustar archive that harness/pack.sh writes: files and folders only. */
-    private static void untar(InputStream in, File root) throws IOException {
+    private void untar(InputStream in, File root) throws IOException {
         byte[] header = new byte[512], buffer = new byte[1 << 16];
         Set<File> made = new HashSet<>();
         while (fill(in, header, 512) && header[0] != 0) {
+            checkCancelled();
             String name = text(header, 0, 100), prefix = text(header, 345, 155);
             int size = Integer.parseInt(text(header, 124, 12).trim(), 8);
             File file = new File(root, prefix.isEmpty() ? name : prefix + "/" + name);
@@ -155,6 +221,7 @@ public final class Agent extends Service {
             if (made.add(file.getParentFile())) file.getParentFile().mkdirs();
             try (OutputStream out = new FileOutputStream(file)) {
                 for (int left = size; left > 0; ) {
+                    checkCancelled();
                     int count = Math.min(left, buffer.length);
                     if (!fill(in, buffer, count)) throw new IOException("DSH archive is cut short");
                     out.write(buffer, 0, count);
@@ -203,26 +270,36 @@ public final class Agent extends Service {
     /** The port is part of the web origin, which owns the saved settings, so prefer the same one. */
     private static int port() throws IOException {
         InetAddress local = InetAddress.getByName("127.0.0.1");
-        try (ServerSocket socket = new ServerSocket(PORT, 1, local)) {
-            return socket.getLocalPort();
-        } catch (IOException taken) {
-            try (ServerSocket socket = new ServerSocket(0, 1, local)) {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            try (ServerSocket socket = new ServerSocket(PORT, 1, local)) {
                 return socket.getLocalPort();
+            } catch (IOException taken) {
+                if (attempt < 9) try {
+                    Thread.sleep(300);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
+        }
+        Log.w("dsh", "Port " + PORT + " is still busy; using a temporary port");
+        try (ServerSocket socket = new ServerSocket(0, 1, local)) {
+            return socket.getLocalPort();
         }
     }
 
     private void watch(Process running) {
         StringBuilder tail = new StringBuilder();
         // Keeps the processor awake while an agent is working, and only then, so an idle one costs no battery.
-        PowerManager.WakeLock awake = getSystemService(PowerManager.class)
+        PowerManager.WakeLock lock = getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dsh:agent");
-        awake.setReferenceCounted(false);
+        lock.setReferenceCounted(false);
+        awake = lock;
         try (BufferedReader out = new BufferedReader(new InputStreamReader(running.getInputStream()))) {
             for (String line; (line = out.readLine()) != null; ) {
                 if (line.startsWith(BUSY)) {
-                    if (line.equals(BUSY + "0")) awake.release();
-                    else awake.acquire();
+                    if (!stopped && !line.equals(BUSY + "0")) lock.acquire();
+                    else if (lock.isHeld()) lock.release();
                     continue;
                 }
                 if (line.startsWith(READY)) {
@@ -240,10 +317,62 @@ public final class Agent extends Service {
         } catch (IOException ignored) {
             // The stream closes when the process is destroyed.
         }
-        awake.release();
+        releaseAwake();
         main.post(() -> {
             if (process == running) fail("DSH stopped.\n\n" + tail.toString().trim());
         });
+    }
+
+    private void releaseAwake() {
+        PowerManager.WakeLock lock = awake;
+        if (lock != null && lock.isHeld()) lock.release();
+    }
+
+    private void stopProcess(Process running) {
+        if (running == null) return;
+        running.destroy();
+        main.postDelayed(() -> {
+            if (running.isAlive()) running.destroyForcibly();
+        }, 2000);
+    }
+
+    /** Ends DSH and every shell and server that it started, which would otherwise go on without it. */
+    private void stopEverything() {
+        stopProcess(process);
+        process = null;
+        Map<Integer, String> children = children();
+        for (int pid : children.keySet()) kill(pid, OsConstants.SIGTERM);
+        main.postDelayed(() -> {
+            Map<Integer, String> left = children();
+            for (Map.Entry<Integer, String> child : children.entrySet())
+                if (child.getValue().equals(left.get(child.getKey()))) kill(child.getKey(), OsConstants.SIGKILL);
+        }, 2000);
+    }
+
+    /** The app's other processes by number, each with the time it started. The pages run under another user. */
+    private static Map<Integer, String> children() {
+        Map<Integer, String> found = new HashMap<>();
+        String[] names = new File("/proc").list();
+        if (names == null) return found;
+        for (String name : names) {
+            if (!name.matches("[0-9]+") || Integer.parseInt(name) == Os.getpid()) continue;
+            try {
+                if (Os.stat("/proc/" + name).st_uid != Os.getuid()) continue;
+                String stat = new String(Files.readAllBytes(new File("/proc/" + name + "/stat").toPath()), StandardCharsets.UTF_8);
+                found.put(Integer.valueOf(name), stat.substring(stat.lastIndexOf(')') + 2).split(" ")[19]);
+            } catch (Exception gone) {
+                // It ended meanwhile.
+            }
+        }
+        return found;
+    }
+
+    private static void kill(int pid, int signal) {
+        try {
+            Os.kill(pid, signal);
+        } catch (ErrnoException ignored) {
+            // It has already ended.
+        }
     }
 
     private void fail(String message) {
@@ -280,10 +409,11 @@ public final class Agent extends Service {
     @Override
     public void onDestroy() {
         stopped = true;
-        Process running = process;
-        process = null;
-        if (running != null) running.destroy();
+        cancelLaunch();
+        stopEverything();
+        releaseAwake();
         if (error == null) update(null, "DSH is stopped.");
+        super.onDestroy();
     }
 
     @Override
