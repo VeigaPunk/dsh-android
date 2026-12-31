@@ -10,9 +10,43 @@ This is an unofficial build. It is built on DeepSeek Harness, and it is not made
 
 1. Download [`dsh-0.3.0-rc.4-arm64-v8a.apk`](dsh-0.3.0-rc.4-arm64-v8a.apk) on the phone and open it. Allow your browser to install apps if Android asks.
 2. Open DSH. The first start unpacks the agent, which takes a moment.
-3. Sign in to DeepSeek or paste an API key, then type what you want built.
+3. Sign in to DeepSeek or paste an API key, then type what you want built. You can also [use an Open Design plan](#use-it-with-an-open-design-plan).
 
 Needs a 64-bit ARM phone with Android 9 or newer and about 500 MB of space. Play Protect may warn that the app was built for an older version of Android; [this is why](#why-it-targets-an-older-android).
+
+## Use it with an Open Design plan
+
+DSH also works with other model providers. [Open Design](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_043) plans include coding models, DeepSeek's among them, behind one API key. That is a referral link: we may earn a commission if you subscribe, at no extra cost to you.
+
+1. Subscribe, then create a key at [open-design.ai/cloud/api-keys](https://open-design.ai/cloud/api-keys). It starts with `sk-amr-`.
+2. In DSH, open Settings, then Models, then Add model provider, and choose Custom model API.
+3. Fill in the form and leave the API protocol on OpenAI Chat Completions:
+
+| Field | Value |
+|---|---|
+| Provider ID | `opendesign` |
+| Display name | `Open Design` |
+| Base URL | `https://amr-link.open-design.ai/v1` |
+| API key | your key |
+
+4. Press Fetch available models, keep the ones you want, and press Update list. Then press Create provider.
+5. Pick one of the new models, such as `deepseek-v4.1-flash`, for your session.
+
+Which models you can use, and how much, depends on your plan.
+
+These steps were tested with DSH 0.3.0-rc.4 on a computer, in a phone-sized window, against a stand-in for Open Design's API. They have not yet been tried on a phone or with a real key. [Open an issue](https://github.com/VeigaPunk/dsh-android/issues) if something does not match.
+
+### Em português
+
+O DSH também funciona com outros provedores de modelos. Os planos do [Open Design](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_043) incluem modelos de programação, entre eles os da DeepSeek, com uma única chave de API. Esse é um link de indicação: podemos receber uma comissão se você assinar, sem custo extra para você.
+
+1. Assine e crie uma chave em [open-design.ai/cloud/api-keys](https://open-design.ai/cloud/api-keys). Ela começa com `sk-amr-`.
+2. No DSH, abra Settings, depois Models, depois Add model provider, e escolha Custom model API.
+3. Preencha o formulário com os valores da tabela acima e deixe o protocolo em OpenAI Chat Completions.
+4. Toque em Fetch available models, escolha os modelos e toque em Update list. Depois toque em Create provider.
+5. Escolha um dos novos modelos na sua sessão, como `deepseek-v4.1-flash`.
+
+Os modelos e os limites dependem do seu plano. Os passos foram testados em um computador com um servidor de teste, ainda não em um celular nem com uma chave real.
 
 ## The agent has full access inside the app
 
